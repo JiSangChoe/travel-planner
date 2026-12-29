@@ -5,9 +5,14 @@
   const STORAGE_KEYS = {
     THEME: 'travel_planner_theme_v2',
     OFFLINE_STATE: 'travel_planner_offline_cache_v1',
+    MEDIA_CACHE: 'travel_planner_media_cache_v1',
     COLLAPSED_DAYS: 'travel_planner_collapsed_days_v1',
     WIKI_CACHE: 'travel_planner_wiki_thumbs_v3'
   };
+
+  const mediaMemoryCache = {};
+  const mediaInFlight = {};
+  const mediaLoadedRev = {};
 
   const SYNC_INTERVAL_MS = 8000;
   const WIKI_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -392,23 +397,82 @@
       : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
   }
 
+  function loadTripMediaCache(tripId) {
+    if (!tripId) return null;
+    if (mediaMemoryCache[tripId]) return mediaMemoryCache[tripId];
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.MEDIA_CACHE + '_' + tripId);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        mediaMemoryCache[tripId] = parsed;
+        return parsed;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function saveTripMediaCache(tripId, revision, coverImage, chapterImages) {
+    if (!tripId) return;
+    const entry = {
+      revision: Number(revision || 0),
+      coverImage: coverImage || '',
+      chapterImages: chapterImages || {}
+    };
+    mediaMemoryCache[tripId] = entry;
+    try {
+      localStorage.setItem(STORAGE_KEYS.MEDIA_CACHE + '_' + tripId, JSON.stringify(entry));
+    } catch (e) {
+      // localStorage 용량 초과 시 메모리 캐시만 유지
+    }
+  }
+
+  function fetchTripMediaAsync(tripId, targetRev) {
+    if (!tripId || state.isOffline || !navigator.onLine) return;
+    const inflightKey = tripId + '::' + targetRev;
+    if (mediaInFlight[inflightKey]) return;
+    mediaInFlight[inflightKey] = true;
+
+    runGas('getTripMedia', tripId).then(function (res) {
+      if (!res || !res.ok) return;
+      const rev = Number(res.revision || targetRev || 0);
+      saveTripMediaCache(tripId, rev, res.coverImage || '', res.chapterImages || {});
+      mediaLoadedRev[tripId] = rev;
+
+      if (state.activeTripId === tripId && state.activeTrip) {
+        if (res.coverImage || (state.activeTrip.coverImageRef && state.activeTrip.coverImageRef.indexOf('media:') === 0)) {
+          state.activeTrip.coverImage = res.coverImage || '';
+        }
+        state.chapterImages = res.chapterImages || {};
+        if (state.activeTab === 'dashboard') {
+          renderDashboard();
+        }
+      }
+    }).catch(function () {
+      // 백그라운드 미디어 조회 실패 시 기본 위키 썸네일/캐시 유지
+    }).finally(function () {
+      delete mediaInFlight[inflightKey];
+    });
+  }
+
   function saveOfflineCache(plannerState) {
     try {
+      const slim = Object.assign({}, plannerState, { chapterImages: {} });
+      if (slim.activeTrip && slim.activeTrip.coverImage && slim.activeTrip.coverImage.indexOf('data:image/') === 0) {
+        slim.activeTrip = Object.assign({}, slim.activeTrip, { coverImage: '' });
+      }
+      if (Array.isArray(slim.trips)) {
+        slim.trips = slim.trips.map(function (t) {
+          return (t && t.coverImage && t.coverImage.indexOf('data:image/') === 0)
+            ? Object.assign({}, t, { coverImage: '' })
+            : t;
+        });
+      }
       localStorage.setItem(STORAGE_KEYS.OFFLINE_STATE, JSON.stringify({
         savedAt: new Date().toISOString(),
-        state: plannerState
+        state: slim
       }));
-    } catch (e) {
-      try {
-        const slim = JSON.parse(JSON.stringify(plannerState));
-        if (slim.activeTrip) slim.activeTrip.coverImage = '';
-        if (Array.isArray(slim.trips)) slim.trips.forEach(function (t) { t.coverImage = ''; });
-        localStorage.setItem(STORAGE_KEYS.OFFLINE_STATE, JSON.stringify({
-          savedAt: new Date().toISOString(),
-          state: slim
-        }));
-      } catch (e2) {}
-    }
+    } catch (e) {}
   }
 
   function loadOfflineCache() {
@@ -499,6 +563,25 @@
     state.isAdmin = !!s.isAdmin;
     state.spreadsheetUrl = s.spreadsheetUrl || state.spreadsheetUrl;
     state.serverToday = s.serverToday || getLocalTodayStr();
+
+    const serverRev = Number((state.sync && state.sync.revision) || 0);
+    if (s.mediaDeferred && state.activeTripId) {
+      const cachedMedia = loadTripMediaCache(state.activeTripId);
+      if (cachedMedia) {
+        if (state.activeTrip && !state.activeTrip.coverImage && state.activeTrip.coverImageRef && state.activeTrip.coverImageRef.indexOf('media:') === 0) {
+          state.activeTrip.coverImage = cachedMedia.coverImage || '';
+        }
+        if (cachedMedia.chapterImages && Object.keys(state.chapterImages).length === 0) {
+          state.chapterImages = cachedMedia.chapterImages;
+        }
+      }
+      const cachedRev = cachedMedia ? Number(cachedMedia.revision || 0) : -1;
+      if (mediaLoadedRev[state.activeTripId] !== serverRev && cachedRev !== serverRev) {
+        fetchTripMediaAsync(state.activeTripId, serverRev);
+      } else if (cachedRev === serverRev) {
+        mediaLoadedRev[state.activeTripId] = serverRev;
+      }
+    }
 
     if (state.user) {
       const displayName = state.user.name || state.user.email || '사용자';
@@ -1120,8 +1203,9 @@
       });
     });
 
-    // 위키피디아 자동 썸네일 비동기 연동 (커스텀 사진이 없는 항목만 자동 조회)
-    if (!trip.coverImage && heroWikiQ) {
+    // 위키피디아 자동 썸네일 비동기 연동 (업로드된 커스텀 사진이 로딩 대기 중이 아닐 때만 자동 조회)
+    const awaitingCoverMedia = Boolean(trip.coverImageRef && trip.coverImageRef.indexOf('media:') === 0 && !trip.coverImage && mediaLoadedRev[trip.id] !== Number((state.sync && state.sync.revision) || 0));
+    if (!trip.coverImage && !awaitingCoverMedia && heroWikiQ) {
       fetchWikiThumbnail(heroWikiQ, 1200, false).then(function (url) {
         if (!url || state.activeTab !== 'dashboard' || !state.activeTrip || state.activeTrip.id !== trip.id) return;
         const frame = document.getElementById('dashHeroPhotoFrame');
@@ -2364,14 +2448,15 @@
     els.tripEnd.value = trip ? trip.endDate : getTodayStr();
     els.tripCities.value = trip ? (trip.cities || '') : '';
     els.tripTravelers.value = trip ? (trip.travelers || '') : '';
-    const existingCover = trip ? (trip.coverImage || '') : '';
+    const existingCover = trip ? (trip.coverImage || trip.coverImageRef || '') : '';
+    const visualCover = trip ? (trip.coverImage || '') : '';
     state.draftCoverData = existingCover;
     els.tripCoverFileInput.value = '';
     els.tripCover.value = /^https?:\/\//i.test(existingCover) ? existingCover : '';
-    els.tripCoverFileStatus.textContent = existingCover.indexOf('data:image/') === 0
+    els.tripCoverFileStatus.textContent = (existingCover.indexOf('data:image/') === 0 || existingCover.indexOf('media:') === 0)
       ? '현재 업로드된 배경 사진이 적용되어 있습니다. 새 파일을 선택하거나 [기본 사진]으로 초기화할 수 있습니다.'
       : 'PC·스마트폰 갤러리에서 사진을 선택하거나 아래에 이미지 URL을 입력하세요.';
-    updateTripCoverPreview(existingCover, trip ? trip.title : '새 여행');
+    updateTripCoverPreview(visualCover, trip ? trip.title : '새 여행');
     els.tripMemo.value = trip ? (trip.memo || '') : '';
     els.exportOfflineBtn.classList.toggle('hidden', !trip);
     openModal('tripModalBackdrop');
@@ -2593,6 +2678,13 @@
     els.chThumbSubmitBtn.disabled = true;
     runGas('saveChapterImage', state.activeTripId, key, finalImg).then(function (res) {
       if (res && res.state) {
+        const nextChapters = Object.assign({}, state.chapterImages || {});
+        if (finalImg) nextChapters[key] = finalImg;
+        else delete nextChapters[key];
+        const nextRev = Number((res.state.sync && res.state.sync.revision) || 0);
+        const curCover = (state.activeTrip && state.activeTrip.coverImage) || '';
+        saveTripMediaCache(state.activeTripId, nextRev, curCover, nextChapters);
+        mediaLoadedRev[state.activeTripId] = nextRev;
         applyServerState(res.state);
         saveOfflineCache(res.state);
       }

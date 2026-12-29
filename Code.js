@@ -30,7 +30,8 @@ const APP_CONFIG = {
   CACHE_KEYS: {
     REVISION: 'travel_sync_revision_v1',
     META: 'travel_sync_meta_v1',
-    SHEETS_READY_PREFIX: 'travel_sheets_ready_v1_'
+    SHEETS_READY_PREFIX: 'travel_sheets_ready_v1_',
+    STATE_PREFIX: 'travel_state_v1_'
   },
   MAX_ACTIVITY_LOGS: 250,
   LOCK_TIMEOUT_MS: 15000
@@ -615,6 +616,95 @@ function readChapterImagesForTrip_(ss, tripId) {
   return out;
 }
 
+function readTripMediaBundle_(ss, tripId, coverImageRef) {
+  const cleanTripId = String(tripId || '').trim();
+  const coverRef = String(coverImageRef || '').trim();
+  const needCoverMedia = /^media:[A-Za-z0-9_-]+$/.test(coverRef);
+  const coverKey = needCoverMedia ? coverRef.slice(6) : '';
+  const chPrefix = cleanTripId ? ('chthumb_' + cleanTripId + '__') : '';
+
+  const sheet = ss.getSheetByName(APP_CONFIG.SHEETS.MEDIA);
+  if (!sheet || sheet.getLastRow() <= 1) {
+    return { coverImage: needCoverMedia ? '' : coverRef, chapterImages: {} };
+  }
+
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, SHEET_HEADERS.Media.length).getValues();
+  const coverChunks = [];
+  const chapterGrouped = {};
+
+  for (let i = 0; i < rows.length; i++) {
+    const key = String(rows[i][0] || '').trim();
+    if (!key) continue;
+    if (coverKey && key === coverKey) {
+      coverChunks.push({ idx: Number(rows[i][1] || 0), data: String(rows[i][2] || '') });
+    } else if (chPrefix && key.indexOf(chPrefix) === 0) {
+      const chKey = key.slice(chPrefix.length);
+      if (!chapterGrouped[chKey]) chapterGrouped[chKey] = [];
+      chapterGrouped[chKey].push({ idx: Number(rows[i][1] || 0), data: String(rows[i][2] || '') });
+    }
+  }
+
+  let coverImage = needCoverMedia ? '' : coverRef;
+  if (coverKey && coverChunks.length > 0) {
+    coverImage = coverChunks
+      .sort(function (a, b) { return a.idx - b.idx; })
+      .map(function (c) { return c.data; })
+      .join('');
+  }
+
+  const chapterImages = {};
+  Object.keys(chapterGrouped).forEach(function (chKey) {
+    chapterImages[chKey] = chapterGrouped[chKey]
+      .sort(function (a, b) { return a.idx - b.idx; })
+      .map(function (c) { return c.data; })
+      .join('');
+  });
+
+  return { coverImage: coverImage, chapterImages: chapterImages };
+}
+
+function readCachedJsonChunked_(cache, baseKey) {
+  try {
+    const metaRaw = cache.get(baseKey + '_m');
+    if (!metaRaw) return null;
+    const count = Number(metaRaw);
+    if (!count || count < 1 || count > 20) return null;
+    const keys = [];
+    for (let i = 0; i < count; i++) keys.push(baseKey + '_' + i);
+    const map = cache.getAll ? cache.getAll(keys) : null;
+    let joined = '';
+    for (let i = 0; i < count; i++) {
+      const part = map ? map[keys[i]] : cache.get(keys[i]);
+      if (part === null || part === undefined) return null;
+      joined += part;
+    }
+    return JSON.parse(joined);
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeCachedJsonChunked_(cache, baseKey, obj, ttlSec) {
+  try {
+    const raw = JSON.stringify(obj);
+    const CHUNK = 85000;
+    const count = Math.ceil(raw.length / CHUNK);
+    if (count > 10) return;
+    const batch = {};
+    batch[baseKey + '_m'] = String(count);
+    for (let i = 0; i < count; i++) {
+      batch[baseKey + '_' + i] = raw.slice(i * CHUNK, (i + 1) * CHUNK);
+    }
+    if (cache.putAll) {
+      cache.putAll(batch, ttlSec || 3600);
+    } else {
+      Object.keys(batch).forEach(function (k) { cache.put(k, batch[k], ttlSec || 3600); });
+    }
+  } catch (e) {
+    // 캐시 용량 초과 시 무시하고 정상 동작
+  }
+}
+
 function readSheetRecords_(ss, sheetName) {
   const sheet = ss.getSheetByName(sheetName);
   const headers = SHEET_HEADERS[sheetName];
@@ -896,7 +986,36 @@ function serializeNote_(r) {
   };
 }
 
-function buildPlannerState_(requestedTripId, user) {
+function buildPlannerState_(requestedTripId, user, options) {
+  const includeMedia = Boolean(options && options.includeMedia);
+  const reqKey = String(requestedTripId || '').trim() || '__default__';
+  const cache = CacheService.getScriptCache();
+
+  // 리비전 기반 경량 텍스트 상태 캐시 히트 시 스프레드시트 open/read 10회 전부 생략
+  if (!includeMedia) {
+    const cachedMetaRaw = cache.get(APP_CONFIG.CACHE_KEYS.META);
+    if (cachedMetaRaw) {
+      try {
+        const cachedSync = JSON.parse(cachedMetaRaw);
+        if (cachedSync && cachedSync.revision) {
+          const stateKey = APP_CONFIG.CACHE_KEYS.STATE_PREFIX + reqKey + '_r' + cachedSync.revision;
+          const cachedPayload = readCachedJsonChunked_(cache, stateKey);
+          if (cachedPayload) {
+            return Object.assign({}, cachedPayload, {
+              sync: cachedSync,
+              user: user,
+              isAdmin: user && user.role === 'admin',
+              mediaDeferred: true,
+              serverToday: Utilities.formatDate(new Date(), APP_CONFIG.TIMEZONE, 'yyyy-MM-dd')
+            });
+          }
+        }
+      } catch (e) {
+        // fallback to sheet read
+      }
+    }
+  }
+
   const ss = ensureSpreadsheet_(user);
   const trips = readSheetRecords_(ss, APP_CONFIG.SHEETS.TRIPS)
     .map(serializeTrip_)
@@ -912,8 +1031,19 @@ function buildPlannerState_(requestedTripId, user) {
     activeTrip = trips[0];
   }
   const activeTripId = activeTrip ? activeTrip.id : '';
-  if (activeTrip && activeTrip.coverImage && activeTrip.coverImage.indexOf('media:') === 0) {
-    activeTrip.coverImage = readMediaChunks_(ss, activeTrip.coverImage);
+
+  let chapterImages = {};
+  if (activeTrip) {
+    const rawCoverRef = activeTrip.coverImage || '';
+    activeTrip.coverImageRef = rawCoverRef;
+    if (includeMedia) {
+      const bundle = readTripMediaBundle_(ss, activeTripId, rawCoverRef);
+      activeTrip.coverImage = bundle.coverImage;
+      chapterImages = bundle.chapterImages;
+    } else if (rawCoverRef.indexOf('media:') === 0) {
+      // 초기 부팅 HTML 경량화를 위해 대용량 Base64 이미지는 getTripMedia로 비동기 로딩
+      activeTrip.coverImage = '';
+    }
   }
 
   const schedules = readSheetRecords_(ss, APP_CONFIG.SHEETS.SCHEDULES)
@@ -968,7 +1098,7 @@ function buildPlannerState_(requestedTripId, user) {
   const sync = readSyncMeta_(ss);
   const activities = readRecentActivities_(ss, 30);
 
-  return {
+  const coreState = {
     trips: trips,
     activeTripId: activeTripId,
     activeTrip: activeTrip,
@@ -978,15 +1108,24 @@ function buildPlannerState_(requestedTripId, user) {
     expenses: expenses,
     checklists: checklists,
     notes: notes,
-    chapterImages: readChapterImagesForTrip_(ss, activeTripId),
+    chapterImages: chapterImages,
     swissComparison: activeTripId === 'trip_honeymoon_2027' ? getSwissPassComparisonTable_() : null,
     sync: sync,
     activities: activities,
+    spreadsheetUrl: ss.getUrl()
+  };
+
+  if (!includeMedia && sync && sync.revision) {
+    const stateKey = APP_CONFIG.CACHE_KEYS.STATE_PREFIX + reqKey + '_r' + sync.revision;
+    writeCachedJsonChunked_(cache, stateKey, coreState, 3600);
+  }
+
+  return Object.assign({}, coreState, {
     user: user,
     isAdmin: user && user.role === 'admin',
-    spreadsheetUrl: ss.getUrl(),
+    mediaDeferred: !includeMedia,
     serverToday: Utilities.formatDate(new Date(), APP_CONFIG.TIMEZONE, 'yyyy-MM-dd')
-  };
+  });
 }
 
 /* ============================================================================
@@ -998,6 +1137,30 @@ function getPlannerState(tripId) {
   return {
     ok: true,
     state: buildPlannerState_(String(tripId || '').trim(), user)
+  };
+}
+
+/**
+ * 대용량 배경·챕터 이미지만 단일 시트 스캔으로 비동기 조회
+ */
+function getTripMedia(tripId) {
+  const user = requireAuthorized_();
+  const targetTripId = String(tripId || '').trim();
+  if (!targetTripId) {
+    return { ok: true, tripId: '', revision: 0, coverImage: '', chapterImages: {} };
+  }
+  const ss = ensureSpreadsheet_(user);
+  const trips = readSheetRecords_(ss, APP_CONFIG.SHEETS.TRIPS).map(serializeTrip_);
+  const found = trips.find(function (t) { return t.id === targetTripId; });
+  const coverRef = found ? (found.coverImage || '') : '';
+  const bundle = readTripMediaBundle_(ss, targetTripId, coverRef);
+  const sync = readSyncMeta_(ss);
+  return {
+    ok: true,
+    tripId: targetTripId,
+    revision: sync.revision,
+    coverImage: bundle.coverImage,
+    chapterImages: bundle.chapterImages
   };
 }
 
