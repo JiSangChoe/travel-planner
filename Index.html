@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>여행 플래너</title>
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <!-- ================= 접근 제어 화면 ================= -->
+  <section id="authGate" class="auth-gate hidden">
+    <div class="auth-card">
+      <div id="authIcon" class="auth-icon denied">!</div>
+      <h2 id="authTitle" class="auth-title">접근 권한 확인</h2>
+      <p id="authDesc" class="auth-desc">허용된 Google 계정만 이 여행 플래너에 접근할 수 있습니다.</p>
+      <div id="authEmailChip" class="auth-email-chip hidden"></div>
+      <div id="authRetryWrap" style="margin-top: 12px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
+        <button type="button" class="btn btn-secondary" onclick="window.location.reload()">다시 확인</button>
+        <button type="button" class="btn btn-primary hidden" id="authOfflineFallbackBtn">오프라인 캐시 보기</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 메인 앱 ================= -->
+  <div id="appShell" class="app-shell hidden">
+    <header class="top-header">
+      <div class="header-inner">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1>여행 플래너</h1>
+            <div class="sync-pill" id="syncPill" title="공동 편집 동기화 상태">
+              <span class="sync-dot" id="syncDot"></span>
+              <span id="syncText">동기화됨</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 데스크톱 내비게이션 -->
+        <nav class="desktop-nav" aria-label="주 메뉴">
+          <button type="button" class="nav-tab-btn active" data-tab="dashboard">홈</button>
+          <button type="button" class="nav-tab-btn" data-tab="schedule">일자별 일정</button>
+          <button type="button" class="nav-tab-btn" data-tab="booking">교통 · 숙소</button>
+          <button type="button" class="nav-tab-btn" data-tab="expense">경비</button>
+          <button type="button" class="nav-tab-btn" data-tab="journal">준비 · 일지</button>
+        </nav>
+
+        <div class="header-actions">
+          <button type="button" class="btn-icon" id="themeToggleBtn" title="라이트/다크 모드 전환" aria-label="테마 전환">
+            <svg id="themeIcon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+          </button>
+
+          <button type="button" class="btn-icon" id="manualSyncBtn" title="지금 동기화" aria-label="지금 동기화">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+              <path d="M3 3v5h5" />
+              <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+              <path d="M16 16h5v5" />
+            </svg>
+          </button>
+
+          <button type="button" class="btn-icon" id="activityBtn" title="최근 변경 이력" aria-label="변경 이력">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9" />
+              <polyline points="12 7 12 12 15 15" />
+            </svg>
+          </button>
+
+          <button type="button" class="btn-icon hidden" id="adminBtn" title="허용 사용자 및 시트 설정" aria-label="권한 관리">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            </svg>
+          </button>
+
+          <div class="user-badge" id="userBadge" title="">
+            <span class="user-avatar" id="userAvatar">U</span>
+            <span id="userNameText">사용자</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 오프라인 안내 배너 -->
+    <div id="offlineBanner" class="offline-banner hidden">
+      <div class="offline-banner-inner">
+        <div>
+          <strong>오프라인 조회 모드</strong> ·
+          <span id="offlineBannerText">네트워크 연결이 끊겨 마지막 동기화된 데이터를 표시합니다.</span>
+        </div>
+        <button type="button" class="btn btn-secondary btn-xs" id="offlineRetryBtn">다시 연결</button>
+      </div>
+    </div>
+
+    <main class="main-container">
+      <!-- ==================== TAB 1: 메인 대시보드 ==================== -->
+      <section id="view-dashboard" class="tab-view"></section>
+
+      <!-- ==================== TAB 2: 일자별 일정 ==================== -->
+      <section id="view-schedule" class="tab-view hidden"></section>
+
+      <!-- ==================== TAB 3: 교통 · 숙소 ==================== -->
+      <section id="view-booking" class="tab-view hidden"></section>
+
+      <!-- ==================== TAB 4: 여행 경비 ==================== -->
+      <section id="view-expense" class="tab-view hidden"></section>
+
+      <!-- ==================== TAB 5: 준비물 · 일지 ==================== -->
+      <section id="view-journal" class="tab-view hidden"></section>
+    </main>
+
+    <!-- 모바일 하단 5탭 내비게이션 -->
+    <nav class="bottom-nav" aria-label="모바일 하단 내비게이션">
+      <button type="button" class="bottom-nav-btn active" data-tab="dashboard">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        <span>홈</span>
+      </button>
+      <button type="button" class="bottom-nav-btn" data-tab="schedule">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span>일정</span>
+      </button>
+      <button type="button" class="bottom-nav-btn" data-tab="booking">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>
+        <span>교통·숙소</span>
+      </button>
+      <button type="button" class="bottom-nav-btn" data-tab="expense">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+        <span>경비</span>
+      </button>
+      <button type="button" class="bottom-nav-btn" data-tab="journal">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        <span>준비·일지</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ================= 모달: 일정 등록/수정 ================= -->
+  <div id="scheduleModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="scheduleModalTitle">일정 추가</h2>
+        <button type="button" class="modal-close" data-close-modal="scheduleModalBackdrop">×</button>
+      </div>
+      <form id="scheduleForm">
+        <div class="modal-body">
+          <input type="hidden" id="schId" />
+          <input type="hidden" id="schUpdatedAt" />
+          <div class="form-row-2">
+            <div class="field">
+              <label for="schDate">날짜 *</label>
+              <input type="date" id="schDate" required />
+            </div>
+            <div class="field">
+              <label for="schType">일정 유형 *</label>
+              <select id="schType">
+                <option value="sightseeing">관광</option>
+                <option value="food">식사</option>
+                <option value="transport">교통·이동</option>
+                <option value="lodging">숙소</option>
+                <option value="shopping">쇼핑</option>
+                <option value="note">참고·메모</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row-3">
+            <div class="field">
+              <label for="schStart">시작 시간</label>
+              <input type="text" id="schStart" placeholder="09:00" />
+            </div>
+            <div class="field">
+              <label for="schEnd">종료 시간</label>
+              <input type="text" id="schEnd" placeholder="12:00 또는 11:15(+1)" />
+            </div>
+            <div class="field">
+              <label for="schDuration">소요시간</label>
+              <input type="text" id="schDuration" placeholder="예: 1시간 30분" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="schTitle">활동명 *</label>
+            <input type="text" id="schTitle" placeholder="예: 루브르 박물관 관람" maxlength="140" required />
+          </div>
+          <div class="field">
+            <label for="schLocation">장소 / 숙소</label>
+            <input type="text" id="schLocation" placeholder="예: Musée du Louvre" maxlength="160" />
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="schCost">예상 비용</label>
+              <input type="number" id="schCost" min="0" step="0.01" placeholder="0" />
+            </div>
+            <div class="field">
+              <label for="schCurrency">통화</label>
+              <select id="schCurrency">
+                <option value="EUR">EUR (€)</option>
+                <option value="CHF">CHF</option>
+                <option value="KRW">KRW (₩)</option>
+                <option value="USD">USD ($)</option>
+                <option value="JPY">JPY (¥)</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="schMapUrl">Google Maps 링크</label>
+              <input type="url" id="schMapUrl" placeholder="https://maps.google.com/..." />
+            </div>
+            <div class="field">
+              <label for="schBookingUrl">예약 확인 링크</label>
+              <input type="url" id="schBookingUrl" placeholder="https://..." />
+            </div>
+          </div>
+          <div class="field">
+            <label for="schMemo">이동·체크인 비고</label>
+            <textarea id="schMemo" placeholder="이동 방법, 예약 주의사항 등"></textarea>
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="schCompleted" />
+            <span>완료된 일정으로 표시</span>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="scheduleModalBackdrop">취소</button>
+          <button type="submit" class="btn btn-primary" id="schSubmitBtn">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= 모달: 교통편 등록/수정 ================= -->
+  <div id="transportModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="transportModalTitle">교통편 추가</h2>
+        <button type="button" class="modal-close" data-close-modal="transportModalBackdrop">×</button>
+      </div>
+      <form id="transportForm">
+        <div class="modal-body">
+          <input type="hidden" id="trnId" />
+          <input type="hidden" id="trnUpdatedAt" />
+          <div class="form-row-2">
+            <div class="field">
+              <label for="trnCategory">교통 유형</label>
+              <select id="trnCategory">
+                <option value="flight">항공편</option>
+                <option value="train">기차·고속열차</option>
+                <option value="mountain">산악열차·곤돌라</option>
+                <option value="pass">교통패스</option>
+                <option value="local">시내·공항교통</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="trnCarrier">항공편명 / 열차번호</label>
+              <input type="text" id="trnCarrier" placeholder="예: Air France AF264, TGV Lyria 9211" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="trnTitle">제목 *</label>
+            <input type="text" id="trnTitle" placeholder="예: 파리 리옹역 → 바젤 SBB" required />
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="trnOrigin">출발지</label>
+              <input type="text" id="trnOrigin" placeholder="예: Paris Gare de Lyon" />
+            </div>
+            <div class="field">
+              <label for="trnDest">도착지</label>
+              <input type="text" id="trnDest" placeholder="예: Basel SBB" />
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="trnDepDt">출발 일시 (현지 시각)</label>
+              <input type="text" id="trnDepDt" placeholder="2027-02-20 10:22" />
+            </div>
+            <div class="field">
+              <label for="trnDepTz">출발 시간대</label>
+              <select id="trnDepTz">
+                <option value="KST">KST (한국 UTC+9)</option>
+                <option value="CET">CET (파리/스위스 UTC+1)</option>
+                <option value="CEST">CEST (서머타임 UTC+2)</option>
+                <option value="UTC">UTC</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="trnArrDt">도착 일시 (현지 시각)</label>
+              <input type="text" id="trnArrDt" placeholder="2027-02-20 13:26" />
+            </div>
+            <div class="field">
+              <label for="trnArrTz">도착 시간대</label>
+              <select id="trnArrTz">
+                <option value="CET">CET (파리/스위스 UTC+1)</option>
+                <option value="KST">KST (한국 UTC+9)</option>
+                <option value="CEST">CEST (서머타임 UTC+2)</option>
+                <option value="UTC">UTC</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="trnSeat">좌석 / 등급 정보</label>
+              <input type="text" id="trnSeat" placeholder="예: 스탠다드 2인 / PREMIUM" />
+            </div>
+            <div class="field">
+              <label for="trnRef">예약번호</label>
+              <input type="text" id="trnRef" placeholder="예: 5605425518" />
+            </div>
+          </div>
+          <div class="form-row-3">
+            <div class="field">
+              <label for="trnAmount">예매 금액</label>
+              <input type="number" id="trnAmount" min="0" step="0.01" placeholder="0" />
+            </div>
+            <div class="field">
+              <label for="trnCurrency">통화</label>
+              <select id="trnCurrency">
+                <option value="KRW">KRW (₩)</option>
+                <option value="EUR">EUR (€)</option>
+                <option value="CHF">CHF</option>
+                <option value="USD">USD ($)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="trnStatus">결제 상태</label>
+              <select id="trnStatus">
+                <option value="planned">예정/미결제</option>
+                <option value="paid">발권·결제 완료</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="trnUrl">예약 확인 링크</label>
+            <input type="url" id="trnUrl" placeholder="https://..." />
+          </div>
+          <div class="field">
+            <label for="trnMemo">비고</label>
+            <textarea id="trnMemo" placeholder="환승 주의사항, 수하물·E-티켓 안내 등"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="transportModalBackdrop">취소</button>
+          <button type="submit" class="btn btn-primary" id="trnSubmitBtn">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= 모달: 숙소 등록/수정 ================= -->
+  <div id="accommodationModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="accommodationModalTitle">숙소 추가</h2>
+        <button type="button" class="modal-close" data-close-modal="accommodationModalBackdrop">×</button>
+      </div>
+      <form id="accommodationForm">
+        <div class="modal-body">
+          <input type="hidden" id="accId" />
+          <input type="hidden" id="accUpdatedAt" />
+          <div class="field">
+            <label for="accName">숙소명 *</label>
+            <input type="text" id="accName" required placeholder="예: Hotel Le Tourville Eiffel" />
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="accCity">도시</label>
+              <input type="text" id="accCity" placeholder="예: 파리, 그린델발트" />
+            </div>
+            <div class="field">
+              <label for="accNights">숙박 박수</label>
+              <input type="number" id="accNights" min="0" step="1" value="1" />
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="accCheckIn">체크인 일시</label>
+              <input type="text" id="accCheckIn" placeholder="2027-02-15 15:00~" />
+            </div>
+            <div class="field">
+              <label for="accCheckOut">체크아웃 일시</label>
+              <input type="text" id="accCheckOut" placeholder="2027-02-17 12:00" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="accAddress">주소</label>
+            <input type="text" id="accAddress" placeholder="도로명 주소" />
+          </div>
+          <div class="form-row-3">
+            <div class="field">
+              <label for="accRef">예약번호</label>
+              <input type="text" id="accRef" placeholder="예: #1234567890" />
+            </div>
+            <div class="field">
+              <label for="accCost">숙박 비용</label>
+              <input type="number" id="accCost" min="0" step="0.01" placeholder="0" />
+            </div>
+            <div class="field">
+              <label for="accCurrency">통화</label>
+              <select id="accCurrency">
+                <option value="EUR">EUR (€)</option>
+                <option value="CHF">CHF</option>
+                <option value="KRW">KRW (₩)</option>
+                <option value="USD">USD ($)</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="accMapUrl">Google Maps 링크</label>
+              <input type="url" id="accMapUrl" placeholder="https://maps.google.com/..." />
+            </div>
+            <div class="field">
+              <label for="accBookingUrl">예약 사이트 링크</label>
+              <input type="url" id="accBookingUrl" placeholder="https://..." />
+            </div>
+          </div>
+          <div class="field">
+            <label for="accMemo">특이사항 / 이동 팁</label>
+            <textarea id="accMemo" placeholder="체크인 방식, 키 수령, 역 이동 팁 등"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="accommodationModalBackdrop">취소</button>
+          <button type="submit" class="btn btn-primary" id="accSubmitBtn">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= 모달: 경비 등록/수정 ================= -->
+  <div id="expenseModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="expenseModalTitle">경비 추가</h2>
+        <button type="button" class="modal-close" data-close-modal="expenseModalBackdrop">×</button>
+      </div>
+      <form id="expenseForm">
+        <div class="modal-body">
+          <input type="hidden" id="expId" />
+          <input type="hidden" id="expUpdatedAt" />
+          <div class="form-row-2">
+            <div class="field">
+              <label for="expDate">날짜</label>
+              <input type="date" id="expDate" />
+            </div>
+            <div class="field">
+              <label for="expCategory">분류</label>
+              <select id="expCategory">
+                <option value="flight">항공</option>
+                <option value="lodging">숙소</option>
+                <option value="transport">교통</option>
+                <option value="food">식사</option>
+                <option value="sightseeing">관광</option>
+                <option value="shopping">쇼핑</option>
+                <option value="etc">기타</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="expTitle">항목명 *</label>
+            <input type="text" id="expTitle" required placeholder="예: 루브르 박물관 입장권 2인" />
+          </div>
+          <div class="form-row-3">
+            <div class="field">
+              <label for="expCurrency">통화</label>
+              <select id="expCurrency">
+                <option value="EUR">EUR (€)</option>
+                <option value="CHF">CHF</option>
+                <option value="KRW">KRW (₩)</option>
+                <option value="USD">USD ($)</option>
+                <option value="JPY">JPY (¥)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="expEstimated">예상 금액</label>
+              <input type="number" id="expEstimated" min="0" step="0.01" placeholder="0" />
+            </div>
+            <div class="field">
+              <label for="expActual">실제 사용 금액</label>
+              <input type="number" id="expActual" min="0" step="0.01" placeholder="0" />
+            </div>
+          </div>
+          <div class="form-row-3">
+            <div class="field">
+              <label for="expRate">적용 환율 (선택)</label>
+              <input type="number" id="expRate" min="0" step="0.01" placeholder="비우면 여행 기본 환율" />
+            </div>
+            <div class="field">
+              <label for="expStatus">상태</label>
+              <select id="expStatus">
+                <option value="planned">예상(미결제)</option>
+                <option value="paid">결제 완료</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="expPaidBy">결제자 (선택)</label>
+              <input type="text" id="expPaidBy" placeholder="예: 공동카드" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="expMemo">메모</label>
+            <input type="text" id="expMemo" placeholder="비고 입력" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="expenseModalBackdrop">취소</button>
+          <button type="submit" class="btn btn-primary" id="expSubmitBtn">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= 모달: 준비물/체크리스트 ================= -->
+  <div id="checklistModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="checklistModalTitle">준비물 추가</h2>
+        <button type="button" class="modal-close" data-close-modal="checklistModalBackdrop">×</button>
+      </div>
+      <form id="checklistForm">
+        <div class="modal-body">
+          <input type="hidden" id="chkId" />
+          <input type="hidden" id="chkUpdatedAt" />
+          <div class="form-row-2">
+            <div class="field">
+              <label for="chkCategory">카테고리</label>
+              <select id="chkCategory">
+                <option value="예약 체크">예약 체크</option>
+                <option value="숙소·교통 확인">숙소·교통 확인</option>
+                <option value="필수 서류">필수 서류</option>
+                <option value="의류·방한">의류·방한</option>
+                <option value="전자기기">전자기기</option>
+                <option value="의약품·세면">의약품·세면</option>
+                <option value="기타">기타</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="chkDue">기한 / 오픈 정보</label>
+              <input type="text" id="chkDue" placeholder="예: 1월 중순 체크" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="chkTitle">항목 내용 *</label>
+            <input type="text" id="chkTitle" required placeholder="예: 유럽 멀티 어댑터 챙기기" />
+          </div>
+          <div class="field">
+            <label for="chkUrl">관련 / 예약 링크</label>
+            <input type="url" id="chkUrl" placeholder="https://..." />
+          </div>
+          <div class="field">
+            <label for="chkMemo">메모</label>
+            <textarea id="chkMemo" placeholder="세부 참고사항"></textarea>
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="chkChecked" />
+            <span>준비/예약 완료</span>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="checklistModalBackdrop">취소</button>
+          <button type="submit" class="btn btn-primary" id="chkSubmitBtn">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= 모달: 여행 일지/메모 ================= -->
+  <div id="noteModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="noteModalTitle">여행 일지 · 메모 작성</h2>
+        <button type="button" class="modal-close" data-close-modal="noteModalBackdrop">×</button>
+      </div>
+      <form id="noteForm">
+        <div class="modal-body">
+          <input type="hidden" id="noteId" />
+          <input type="hidden" id="noteUpdatedAt" />
+          <div class="form-row-2">
+            <div class="field">
+              <label for="noteDate">날짜 (비우면 전체 참고 메모)</label>
+              <input type="date" id="noteDate" />
+            </div>
+            <div class="field" style="justify-content: flex-end;">
+              <label class="checkbox-row" style="height: 40px;">
+                <input type="checkbox" id="notePinned" />
+                <span>상단 고정 (중요 메모)</span>
+              </label>
+            </div>
+          </div>
+          <div class="field">
+            <label for="noteTitle">제목 *</label>
+            <input type="text" id="noteTitle" required placeholder="예: 파리 2일차 기록 / 레스토랑 메모" />
+          </div>
+          <div class="field">
+            <label for="noteContent">내용</label>
+            <textarea id="noteContent" rows="5" placeholder="여행 메모, 후기, 꿀팁 등을 자유롭게 기록하세요"></textarea>
+          </div>
+          <div class="field">
+            <label for="notePhotos">사진 URL (줄바꿈으로 여러 개 입력)</label>
+            <textarea id="notePhotos" rows="2" placeholder="https://... (이미지 URL)"></textarea>
+          </div>
+          <div class="field">
+            <label for="noteLinks">관련 링크 (한 줄에 `제목 | URL` 또는 `URL`)</label>
+            <textarea id="noteLinks" rows="2" placeholder="예: 에펠탑 공식 사이트 | https://..."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="noteModalBackdrop">취소</button>
+          <button type="submit" class="btn btn-primary" id="noteSubmitBtn">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= 모달: 여행 계획 등록/수정 ================= -->
+  <div id="tripModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="tripModalTitle">새 여행 계획 만들기</h2>
+        <button type="button" class="modal-close" data-close-modal="tripModalBackdrop">×</button>
+      </div>
+      <form id="tripForm">
+        <div class="modal-body">
+          <input type="hidden" id="tripId" />
+          <input type="hidden" id="tripUpdatedAt" />
+          <div class="field">
+            <label for="tripTitle">여행명 *</label>
+            <input type="text" id="tripTitle" required placeholder="예: 유럽 자유여행" />
+          </div>
+          <div class="field">
+            <label for="tripSubtitle">부제목</label>
+            <input type="text" id="tripSubtitle" placeholder="예: 파리·스위스 겨울 12박 13일" />
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="tripStart">시작일 *</label>
+              <input type="date" id="tripStart" required />
+            </div>
+            <div class="field">
+              <label for="tripEnd">종료일 *</label>
+              <input type="date" id="tripEnd" required />
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="tripCities">주요 도시</label>
+              <input type="text" id="tripCities" placeholder="예: 파리 · 그린델발트 · 체르마트" />
+            </div>
+            <div class="field">
+              <label for="tripTravelers">인원 / 동행</label>
+              <input type="text" id="tripTravelers" placeholder="예: 2인 (신혼여행)" />
+            </div>
+          </div>
+          <div class="field">
+            <label>대시보드 배경 사진 (선택)</label>
+            <div class="cover-preview-box" id="tripCoverPreviewBox" style="height:132px;">
+              <div class="cover-preview-img" id="tripCoverPreviewImg"></div>
+              <div class="cover-preview-scrim"></div>
+              <div class="cover-preview-label" id="tripCoverPreviewLabel">기본 디자인 배경</div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+              <label class="cover-upload-label" for="tripCoverFileInput" style="flex:1;">
+                <span>사진 파일 선택</span>
+              </label>
+              <button type="button" class="btn btn-secondary btn-sm" id="tripCoverResetBtn">기본 사진</button>
+            </div>
+            <input type="file" id="tripCoverFileInput" accept="image/*" class="hidden" />
+            <span class="field-hint" id="tripCoverFileStatus">PC·스마트폰 갤러리에서 사진을 선택하거나 아래에 이미지 URL을 입력하세요.</span>
+            <input type="url" id="tripCover" placeholder="또는 이미지 URL 직접 입력 (https://...)" />
+          </div>
+          <div class="field">
+            <label for="tripMemo">여행 요약 메모</label>
+            <textarea id="tripMemo" rows="2"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer" style="justify-content: space-between; flex-wrap: wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" id="exportOfflineBtn" title="인터넷 없는 해외 현지에서도 열 수 있는 오프라인 일정 파일 다운로드">오프라인 백업 저장</button>
+          <div style="display:flex; gap:8px; margin-left:auto;">
+            <button type="button" class="btn btn-secondary" data-close-modal="tripModalBackdrop">취소</button>
+            <button type="submit" class="btn btn-primary" id="tripSubmitBtn">저장</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= 모달: 주요 일정 썸네일 사진 설정 ================= -->
+  <div id="chapterThumbModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="chThumbModalTitle">일정 썸네일 사진 설정</h2>
+        <button type="button" class="modal-close" data-close-modal="chapterThumbModalBackdrop">×</button>
+      </div>
+      <form id="chapterThumbForm">
+        <div class="modal-body">
+          <input type="hidden" id="chThumbKey" />
+          <div style="display:flex; align-items:center; gap:14px;">
+            <div class="chapter-thumb" style="width:84px; height:84px; border-radius:14px;" id="chThumbPreviewBox">
+              <img id="chThumbPreviewImg" class="hidden" alt="썸네일 미리보기" />
+              <div id="chThumbPreviewEmpty" class="chapter-thumb-empty">사진 없음</div>
+            </div>
+            <div style="flex:1; min-width:0;">
+              <div id="chThumbName" style="font-size:15px; font-weight:700; margin-bottom:4px;"></div>
+              <div id="chThumbStatus" class="field-hint">위키피디아에서 자동 연동되거나 직접 사진을 올릴 수 있습니다.</div>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="chWikiQueryInput">위키피디아에서 다른 키워드로 사진 찾기 (무료 자동)</label>
+            <div style="display:flex; gap:8px;">
+              <input type="text" id="chWikiQueryInput" placeholder="예: 에펠탑, 그린델발트, 마터호른, 루체른 카펠교" />
+              <button type="button" class="btn btn-secondary btn-sm" id="chWikiSearchBtn">검색</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>또는 내 기기에서 직접 사진 업로드</label>
+            <label class="cover-upload-label" for="chFileInput">
+              <span>사진 파일 선택 (PC / 모바일 갤러리)</span>
+            </label>
+            <input type="file" id="chFileInput" accept="image/*" class="hidden" />
+          </div>
+
+          <div class="field">
+            <label for="chUrlInput">또는 이미지 URL 직접 입력</label>
+            <input type="url" id="chUrlInput" placeholder="https://..." />
+          </div>
+        </div>
+        <div class="modal-footer" style="justify-content: space-between; flex-wrap: wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" id="chThumbResetBtn">위키피디아 자동 연동</button>
+          <div style="display:flex; gap:8px; margin-left:auto;">
+            <button type="button" class="btn btn-secondary" data-close-modal="chapterThumbModalBackdrop">취소</button>
+            <button type="submit" class="btn btn-primary" id="chThumbSubmitBtn">저장</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= 모달: 적용 환율 관리 ================= -->
+  <div id="ratesModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2>적용 환율 설정 (원화 기준)</h2>
+        <button type="button" class="modal-close" data-close-modal="ratesModalBackdrop">×</button>
+      </div>
+      <form id="ratesForm">
+        <div class="modal-body">
+          <span class="field-hint">수동 입력 기준 환율이며, 저장 즉시 모든 예상·실제 경비의 원화 환산 합계에 반영됩니다.</span>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="rateEUR">1 EUR (유로) → 원</label>
+              <input type="number" id="rateEUR" step="0.1" min="1" required />
+            </div>
+            <div class="field">
+              <label for="rateCHF">1 CHF (스위스 프랑) → 원</label>
+              <input type="number" id="rateCHF" step="0.1" min="1" required />
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="rateUSD">1 USD (미국 달러) → 원</label>
+              <input type="number" id="rateUSD" step="0.1" min="1" required />
+            </div>
+            <div class="field">
+              <label for="rateJPY">1 JPY (일본 엔) → 원</label>
+              <input type="number" id="rateJPY" step="0.01" min="0.1" required />
+            </div>
+          </div>
+          <div class="field">
+            <label for="rateDate">환율 기준일</label>
+            <input type="date" id="rateDate" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="ratesModalBackdrop">취소</button>
+          <button type="submit" class="btn btn-primary" id="ratesSubmitBtn">환율 저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= 모달: 삭제 확인 ================= -->
+  <div id="deleteModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2>삭제 확인</h2>
+        <button type="button" class="modal-close" data-close-modal="deleteModalBackdrop">×</button>
+      </div>
+      <div class="modal-body">
+        <p id="deleteConfirmMsg" style="margin: 0; font-size: 14.5px;"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="deleteModalBackdrop">취소</button>
+        <button type="button" class="btn btn-danger" id="confirmDeleteBtn">삭제</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 모달: 동시 편집 충돌 ================= -->
+  <div id="conflictModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2>동시 수정 충돌 감지</h2>
+        <button type="button" class="modal-close" data-close-modal="conflictModalBackdrop">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="conflictMessage" class="conflict-box"></div>
+        <p style="margin: 0; font-size: 13.5px; color: var(--text-secondary);">
+          최신 저장 내용을 유지하거나, 지금 입력한 내용으로 덮어쓸 수 있습니다.
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="conflictKeepLatestBtn">최신 내용 반영</button>
+        <button type="button" class="btn btn-primary" id="conflictOverwriteBtn">내 수정으로 덮어쓰기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 모달: 최근 변경 이력 ================= -->
+  <div id="activityModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal modal-lg" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2>최근 공동 편집 이력</h2>
+        <button type="button" class="modal-close" data-close-modal="activityModalBackdrop">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="activityList" class="activity-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="activityModalBackdrop">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 모달: 관리자(허용 사용자 및 시트) ================= -->
+  <div id="adminModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal modal-lg" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2>허용 사용자 및 데이터 시트 관리</h2>
+        <button type="button" class="modal-close" data-close-modal="adminModalBackdrop">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="sheet-link-box">
+          <span>공용 여행 데이터 스프레드시트 (공동 편집자에게 편집자 공유 필요)</span>
+          <a id="spreadsheetLink" href="#" target="_blank" rel="noopener noreferrer">시트 열기 ↗</a>
+        </div>
+        <form id="adminUserForm" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 12px;">
+          <strong style="font-size: 14px;">허용 사용자 추가 / 수정 (Script Properties 안전 저장)</strong>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="adminUserEmail">Google 이메일 *</label>
+              <input type="email" id="adminUserEmail" placeholder="partner@gmail.com" required />
+            </div>
+            <div class="field">
+              <label for="adminUserName">표시 이름</label>
+              <input type="text" id="adminUserName" placeholder="예: 배우자" maxlength="30" />
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="adminUserRole">권한</label>
+              <select id="adminUserRole">
+                <option value="editor">공동 편집자 (editor)</option>
+                <option value="admin">관리자 (admin)</option>
+              </select>
+            </div>
+            <div class="field" style="justify-content: flex-end;">
+              <label class="checkbox-row" style="height: 40px;">
+                <input type="checkbox" id="adminUserActive" checked />
+                <span>접근 활성화</span>
+              </label>
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+            <span class="field-hint">새 공동 편집자 등록 후 위 스프레드시트에도 편집자 공유를 추가해 주세요.</span>
+            <button type="submit" class="btn btn-primary btn-sm" id="adminUserSubmitBtn">사용자 저장</button>
+          </div>
+        </form>
+        <div>
+          <strong style="display: block; font-size: 14px; margin-bottom: 8px;">등록된 허용 사용자 목록</strong>
+          <div id="adminUserList" class="user-list"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="adminModalBackdrop">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 토스트 알림 컨테이너 -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <!-- 서버 부트 데이터 -->
+  <div id="bootData" data-boot="<?= bootJson ?>" class="hidden"></div>
+  <?!= include('Script'); ?>
+</body>
+</html>

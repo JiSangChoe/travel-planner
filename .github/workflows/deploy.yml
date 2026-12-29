@@ -1,0 +1,157 @@
+name: CI/CD Deploy to Google Apps Script
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      description:
+        description: '배포 버전 설명 (비워두면 최신 Git 커밋 메시지 사용)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# 동시 배포 방지: 진행 중인 운영 배포를 중단하지 않고 순차 대기
+concurrency:
+  group: travel-planner-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  build-and-test:
+    name: Build & Test (CI)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run build, syntax, privacy & unit tests
+        run: node scripts/ci-check.js
+
+  deploy:
+    name: Deploy to Apps Script (CD)
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate required GitHub Secrets
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          CLASP_JSON: ${{ secrets.CLASP_JSON }}
+          DEPLOYMENT_ID: ${{ secrets.DEPLOYMENT_ID }}
+        run: |
+          node -e '
+            const required = ["CLASPRC_JSON", "CLASP_JSON", "DEPLOYMENT_ID"];
+            for (const key of required) {
+              if (!process.env[key] || !process.env[key].trim()) {
+                console.error("::error::필수 GitHub Secret(" + key + ")이 설정되지 않았습니다.");
+                process.exit(1);
+              }
+            }
+            for (const jsonKey of ["CLASPRC_JSON", "CLASP_JSON"]) {
+              try {
+                JSON.parse(process.env[jsonKey]);
+              } catch (e) {
+                console.error("::error::Secret " + jsonKey + "의 JSON 형식이 올바르지 않습니다.");
+                process.exit(1);
+              }
+            }
+            const claspCfg = JSON.parse(process.env.CLASP_JSON);
+            if (!claspCfg.scriptId || claspCfg.scriptId === "YOUR_APPS_SCRIPT_ID") {
+              console.error("::error::CLASP_JSON에 유효한 scriptId가 없습니다.");
+              process.exit(1);
+            }
+            console.log("필수 Secrets 형식 검증 완료 (값은 보안상 출력하지 않음)");
+          '
+
+      - name: Install clasp (3.4.1)
+        run: npm install -g @google/clasp@3.4.1 && clasp --version
+
+      - name: Configure clasp credentials securely
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          CLASP_JSON: ${{ secrets.CLASP_JSON }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const os = require("os");
+            const path = require("path");
+            fs.writeFileSync(path.join(os.homedir(), ".clasprc.json"), process.env.CLASPRC_JSON, { mode: 0o600 });
+            fs.writeFileSync(path.resolve(".clasp.json"), process.env.CLASP_JSON, { mode: 0o600 });
+          '
+          echo "=== clasp 업로드 대상 파일 확인 ==="
+          clasp status
+
+      - name: Push source code to Apps Script
+        run: clasp push --force
+
+      - name: Deploy new version to existing Deployment ID
+        id: deploy_step
+        env:
+          DEPLOYMENT_ID: ${{ secrets.DEPLOYMENT_ID }}
+          MANUAL_DESC: ${{ github.event.inputs.description }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          COMMIT_MSG="$(git log -1 --pretty=%s | tr '\r\n' ' ' | cut -c1-80)"
+          if [ -n "$MANUAL_DESC" ]; then
+            RAW_DESC="$MANUAL_DESC"
+          else
+            RAW_DESC="$COMMIT_MSG"
+          fi
+          DEPLOY_DESC="[${SHORT_SHA}] ${RAW_DESC}"
+
+          echo "배포 설명: ${DEPLOY_DESC}"
+          set +e
+          DEPLOY_OUTPUT="$(clasp deploy -i "$DEPLOYMENT_ID" -d "$DEPLOY_DESC" 2>&1)"
+          DEPLOY_EXIT=$?
+          set -e
+
+          if [ $DEPLOY_EXIT -ne 0 ]; then
+            echo "::error::clasp deploy 실행에 실패했습니다 (exit code: ${DEPLOY_EXIT})."
+            echo "$DEPLOY_OUTPUT"
+            exit $DEPLOY_EXIT
+          fi
+
+          VERSION_NUM="$(echo "$DEPLOY_OUTPUT" | grep -oE '@[0-9]+' | tail -n 1 || true)"
+
+          if [ -z "$VERSION_NUM" ]; then
+            echo "::error::배포 버전 번호를 확인할 수 없습니다."
+            exit 1
+          fi
+
+          echo "apps_script_version=${VERSION_NUM}" >> "$GITHUB_OUTPUT"
+          echo "deploy_desc=${DEPLOY_DESC}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Apps Script 운영 배포 완료: ${VERSION_NUM}"
+
+      - name: Write Deployment Summary
+        run: |
+          {
+            echo "## Google Apps Script 운영 배포 완료 (travel-planner)"
+            echo ""
+            echo "| 항목 | 내용 |"
+            echo "|---|---|"
+            echo "| Apps Script 버전 | \`${{ steps.deploy_step.outputs.apps_script_version }}\` |"
+            echo "| Git 커밋 | \`${{ steps.deploy_step.outputs.short_sha }}\` (\`${{ github.sha }}\`) |"
+            echo "| 브랜치 | \`${{ github.ref_name }}\` |"
+            echo "| 트리거 | \`${{ github.event_name }}\` |"
+            echo "| 배포 설명 | ${{ steps.deploy_step.outputs.deploy_desc }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary credential files
+        if: always()
+        run: rm -f "$HOME/.clasprc.json" .clasp.json
